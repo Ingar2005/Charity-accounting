@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx tsc *)",
+      "Bash(npx next *)",
+      "Bash(bash -lc 'which chromium-cli; ls ~/.local/bin | grep -i chrom; ls ~/.local/share/mise/shims | grep -i chrom; find / -iname \"chromium-cli*\" -maxdepth 6 2>/dev/null | head -20')",
+      "Bash(lsof -ti:3000 -sTCP:LISTEN)",
+      "Bash(xargs -r kill)",
+      "Bash(gh auth *)",
+      "Bash(vercel whoami *)"
+    ]
+  }
+}
