@@ -18,8 +18,23 @@ import type {
   View,
 } from '@/lib/types';
 import { donorName, genId, todayISO } from '@/lib/format';
-import { seedData } from '@/lib/seed';
-import { DATA_STORAGE_KEY, SETTINGS_STORAGE_KEY, loadJSON, saveJSON } from '@/lib/storage';
+import { SETTINGS_STORAGE_KEY, loadJSON, saveJSON } from '@/lib/storage';
+import {
+  createActivityLogAction,
+  createCampaignAction,
+  createDonationAction,
+  createDonorAction,
+  createExpenseAction,
+  deleteDonationAction,
+  deleteExpenseAction,
+  setCampaignArchivedAction,
+  setDonationStatusAction,
+  setDonorDeletedAction,
+  updateCampaignAction,
+  updateDonationAction,
+  updateDonorAction,
+  updateExpenseAction,
+} from '@/app/actions';
 
 const DEFAULT_SETTINGS: AppSettings = {
   accent: '#3d5a99',
@@ -27,9 +42,18 @@ const DEFAULT_SETTINGS: AppSettings = {
   campaignLayout: 'cards',
 };
 
-export function useCharityStore() {
-  const [loaded, setLoaded] = useState(false);
-  const [data, setData] = useState<CharityData>({ donors: [], campaigns: [], donations: [], expenses: [], activityLog: [] });
+// Fire a server action without blocking the (already-applied) optimistic UI
+// update. On failure, surface it — the local state and the database have now
+// diverged, so the safest recovery is a full reload from the DB.
+function persist(action: Promise<unknown>) {
+  action.catch((err) => {
+    console.error(err);
+    alert('Could not save that change to the database. Please refresh the page and try again.');
+  });
+}
+
+export function useCharityStore(initialData: CharityData) {
+  const [data, setData] = useState<CharityData>(initialData);
 
   const [view, setView] = useState<View>('campaigns');
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
@@ -42,31 +66,23 @@ export function useCharityStore() {
   const [confirmModal, setConfirmModal] = useState<ConfirmModalState | null>(null);
   const [proofPreview, setProofPreview] = useState<ProofPreviewState | null>(null);
 
+  // Appearance is a per-browser UI preference, not shared org data — it stays
+  // in localStorage rather than the database.
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
-
-  // Initial load from localStorage (or seed data on first run).
   useEffect(() => {
-    setData(loadJSON<CharityData>(DATA_STORAGE_KEY) ?? seedData());
     setSettings((s) => ({ ...s, ...(loadJSON<AppSettings>(SETTINGS_STORAGE_KEY) ?? {}) }));
-    setLoaded(true);
   }, []);
-
-  // Persist data whenever it changes (after initial load).
   useEffect(() => {
-    if (!loaded) return;
-    saveJSON(DATA_STORAGE_KEY, data);
-  }, [data, loaded]);
-
-  useEffect(() => {
-    if (!loaded) return;
     saveJSON(SETTINGS_STORAGE_KEY, settings);
-  }, [settings, loaded]);
+  }, [settings]);
 
   const getDonor = (id: string): Donor | undefined => data.donors.find((d) => d.id === id);
   const getCampaign = (id: string): Campaign | undefined => data.campaigns.find((c) => c.id === id);
 
   const logActivity = (donorId: string, text: string) => {
-    setData((s) => ({ ...s, activityLog: [{ id: genId(), donorId, ts: Date.now(), text }, ...s.activityLog] }));
+    const entry = { id: genId(), donorId, ts: Date.now(), text };
+    setData((s) => ({ ...s, activityLog: [entry, ...s.activityLog] }));
+    persist(createActivityLogAction(entry));
   };
 
   // ---------- Navigation ----------
@@ -121,10 +137,12 @@ export function useCharityStore() {
       const nd: Donor = { id: genId(), firstName: form.firstName.trim(), lastName: form.lastName.trim(), phone: form.phone.trim(), email: form.email.trim(), deleted: false, createdAt: Date.now() };
       setData((s) => ({ ...s, donors: [nd, ...s.donors] }));
       setModal(null);
+      persist(createDonorAction(nd));
       logActivity(nd.id, 'Donor created');
     } else if (id) {
       setData((s) => ({ ...s, donors: s.donors.map((x) => (x.id === id ? { ...x, ...form } : x)) }));
       setModal(null);
+      persist(updateDonorAction(id, form));
       logActivity(id, 'Details updated');
     }
   };
@@ -132,11 +150,13 @@ export function useCharityStore() {
   const softDeleteDonor = (donor: Donor) => {
     askConfirm(`Delete ${donorName(donor)}? Their past donations will be kept.`, () => {
       setData((s) => ({ ...s, donors: s.donors.map((x) => (x.id === donor.id ? { ...x, deleted: true } : x)) }));
+      persist(setDonorDeletedAction(donor.id, true));
       logActivity(donor.id, 'Donor deleted');
     });
   };
   const restoreDonor = (donor: Donor) => {
     setData((s) => ({ ...s, donors: s.donors.map((x) => (x.id === donor.id ? { ...x, deleted: false } : x)) }));
+    persist(setDonorDeletedAction(donor.id, false));
     logActivity(donor.id, 'Donor restored');
   };
   const openDonorHistory = (donor: Donor) => setSelectedDonorId(donor.id);
@@ -154,19 +174,24 @@ export function useCharityStore() {
     const { mode, id, form } = modal;
     if (!form.name.trim()) { alert('Name is required'); return; }
     const target = parseFloat(form.target) || 0;
+    const patch = { name: form.name.trim(), description: form.description.trim(), target };
     if (mode === 'add') {
-      const nc: Campaign = { id: genId(), name: form.name.trim(), description: form.description.trim(), target, archived: false, createdAt: Date.now() };
+      const nc: Campaign = { id: genId(), ...patch, archived: false, createdAt: Date.now() };
       setData((s) => ({ ...s, campaigns: [nc, ...s.campaigns] }));
       setModal(null);
+      persist(createCampaignAction(nc));
     } else if (id) {
-      setData((s) => ({ ...s, campaigns: s.campaigns.map((x) => (x.id === id ? { ...x, name: form.name.trim(), description: form.description.trim(), target } : x)) }));
+      setData((s) => ({ ...s, campaigns: s.campaigns.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
       setModal(null);
+      persist(updateCampaignAction(id, patch));
     }
   };
 
   const toggleArchiveCampaign = (c: Campaign) => {
-    setData((s) => ({ ...s, campaigns: s.campaigns.map((x) => (x.id === c.id ? { ...x, archived: !x.archived } : x)) }));
+    const archived = !c.archived;
+    setData((s) => ({ ...s, campaigns: s.campaigns.map((x) => (x.id === c.id ? { ...x, archived } : x)) }));
     setSelectedCampaignId((cur) => (cur === c.id ? null : cur));
+    persist(setCampaignArchivedAction(c.id, archived));
   };
   const openCampaign = (c: Campaign) => setSelectedCampaignId(c.id);
 
@@ -198,17 +223,26 @@ export function useCharityStore() {
     if (!amount || amount <= 0) { alert('Enter a valid amount'); return; }
     const payload = { donorId: form.donorId, campaignId: form.campaignId, amount, paymentMethod: form.paymentMethod, transactionId: form.transactionId.trim(), status: form.status, date: form.date || todayISO() };
     if (mode === 'add') {
-      setData((s) => ({ ...s, donations: [{ id: genId(), ...payload }, ...s.donations] }));
+      const nd = { id: genId(), ...payload };
+      setData((s) => ({ ...s, donations: [nd, ...s.donations] }));
       setModal(null);
+      persist(createDonationAction(nd));
     } else if (id) {
       setData((s) => ({ ...s, donations: s.donations.map((x) => (x.id === id ? { ...x, ...payload } : x)) }));
       setModal(null);
+      persist(updateDonationAction(id, payload));
     }
   };
   const deleteDonation = (don: Donation) =>
-    askConfirm('Delete this donation?', () => setData((s) => ({ ...s, donations: s.donations.filter((x) => x.id !== don.id) })));
-  const toggleDonationStatus = (don: Donation) =>
-    setData((s) => ({ ...s, donations: s.donations.map((x) => (x.id === don.id ? { ...x, status: x.status === 'paid' ? 'pending' : 'paid' } : x)) }));
+    askConfirm('Delete this donation?', () => {
+      setData((s) => ({ ...s, donations: s.donations.filter((x) => x.id !== don.id) }));
+      persist(deleteDonationAction(don.id));
+    });
+  const toggleDonationStatus = (don: Donation) => {
+    const status = don.status === 'paid' ? 'pending' : 'paid';
+    setData((s) => ({ ...s, donations: s.donations.map((x) => (x.id === don.id ? { ...x, status } : x)) }));
+    persist(setDonationStatusAction(don.id, status));
+  };
 
   // ---------- Expenses ----------
   const openAddExpenseModal = (campaignId?: string | null) => {
@@ -249,15 +283,21 @@ export function useCharityStore() {
     if (!amount || amount <= 0) { alert('Enter a valid amount'); return; }
     const payload = { campaignId: form.campaignId, description: form.description.trim(), amount, transactionId: form.transactionId.trim(), proofFileName: form.proofFileName || '', proofDataUrl: form.proofDataUrl || '', date: form.date || todayISO() };
     if (mode === 'add') {
-      setData((s) => ({ ...s, expenses: [{ id: genId(), ...payload }, ...s.expenses] }));
+      const ne = { id: genId(), ...payload };
+      setData((s) => ({ ...s, expenses: [ne, ...s.expenses] }));
       setModal(null);
+      persist(createExpenseAction(ne));
     } else if (id) {
       setData((s) => ({ ...s, expenses: s.expenses.map((x) => (x.id === id ? { ...x, ...payload } : x)) }));
       setModal(null);
+      persist(updateExpenseAction(id, payload));
     }
   };
   const deleteExpense = (exp: Expense) =>
-    askConfirm('Delete this expense?', () => setData((s) => ({ ...s, expenses: s.expenses.filter((x) => x.id !== exp.id) })));
+    askConfirm('Delete this expense?', () => {
+      setData((s) => ({ ...s, expenses: s.expenses.filter((x) => x.id !== exp.id) }));
+      persist(deleteExpenseAction(exp.id));
+    });
 
   const saveModalForm = () => {
     if (!modal) return;
@@ -309,7 +349,6 @@ export function useCharityStore() {
     });
 
   return {
-    loaded,
     data,
     view,
     selectedCampaignId,

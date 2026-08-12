@@ -1,4 +1,5 @@
-export const DATA_STORAGE_KEY = 'charityAcctsData_v2';
+// Entity data (donors/campaigns/donations/expenses) now lives in Postgres —
+// see db/. This key is kept only for the per-browser Appearance preference.
 export const SETTINGS_STORAGE_KEY = 'charityAcctsSettings_v1';
 
 export function loadJSON<T>(key: string): T | null {

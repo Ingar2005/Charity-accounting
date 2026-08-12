@@ -1,6 +1,7 @@
 'use client';
 
 import { useCharityStore } from '@/hooks/useCharityStore';
+import type { CharityData } from '@/lib/types';
 import Sidebar from './Sidebar';
 import CampaignsListView from './CampaignsListView';
 import CampaignDetailView from './CampaignDetailView';
@@ -12,13 +13,8 @@ import RecordModal from './RecordModal';
 import ProofPreviewModal from './ProofPreviewModal';
 import ConfirmDialog from './ConfirmDialog';
 
-export default function CharityApp() {
-  const store = useCharityStore();
-
-  if (!store.loaded) {
-    return <div style={{ minHeight: '100vh', background: '#f7f6f2' }} />;
-  }
-
+export default function CharityApp({ initialData }: { initialData: CharityData }) {
+  const store = useCharityStore(initialData);
   const { data, settings } = store;
   const accent = settings.accent;
   const selectedCampaign = store.selectedCampaignId ? data.campaigns.find((c) => c.id === store.selectedCampaignId) ?? null : null;

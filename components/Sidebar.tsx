@@ -184,7 +184,7 @@ export default function Sidebar({
         >
           Appearance
         </button>
-        <div style={{ fontSize: 11, color: 'rgba(28,27,25,.35)', lineHeight: 1.5 }}>Prototype · data saved in this browser only</div>
+        <div style={{ fontSize: 11, color: 'rgba(28,27,25,.35)', lineHeight: 1.5 }}>Data shared across everyone with access</div>
       </div>
     </aside>
   );
